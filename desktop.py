@@ -89,7 +89,7 @@ def main() -> int:
 
         import webview
 
-        look = {"width": 1000, "height": 900, "min_size": (380, 560),
+        look = {"width": 1000, "height": 720, "min_size": (380, 560),
                 "background_color": "#1D2421"}
         if ready:
             webview.create_window("Steam Price Tracker", url, text_select=True, **look)
