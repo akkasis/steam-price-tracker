@@ -1,0 +1,16 @@
+[
+  {"season": "spring", "start": "2024-03-14", "end": "2024-03-21"},
+  {"season": "summer", "start": "2024-06-27", "end": "2024-07-11"},
+  {"season": "autumn", "start": "2024-11-27", "end": "2024-12-04"},
+  {"season": "winter", "start": "2024-12-19", "end": "2025-01-02"},
+  {"season": "spring", "start": "2025-03-13", "end": "2025-03-20"},
+  {"season": "summer", "start": "2025-06-26", "end": "2025-07-10"},
+  {"season": "autumn", "start": "2025-09-29", "end": "2025-10-06"},
+  {"season": "winter", "start": "2025-12-18", "end": "2026-01-05"},
+  {"season": "spring", "start": "2026-03-19", "end": "2026-03-26"},
+  {"season": "summer", "start": "2026-06-25", "end": "2026-07-09"},
+  {"season": "autumn", "start": "2026-10-01", "end": "2026-10-08"},
+  {"season": "winter", "start": "2026-12-17", "end": "2027-01-04"},
+  {"season": "spring", "start": "2027-03-18", "end": "2027-03-25"},
+  {"season": "summer", "start": "2027-06-24", "end": "2027-07-08"}
+]

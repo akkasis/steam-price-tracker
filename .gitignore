@@ -1,0 +1,13 @@
+# окружение и кэш
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# секреты
+.env
+.streamlit/secrets.toml
+
+# личные наблюдения за ценами
+data/my_history.json

@@ -1,0 +1,119 @@
+"""Источники истории цен.
+
+У всех источников один метод load, поэтому программе всё равно,
+откуда пришла история: с сайта или из файла.
+"""
+
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from tracker.errors import LoadError
+from tracker.models import Game, PriceRecord
+from tracker.steam import get_json
+
+LOCAL_FILE = Path(__file__).parent.parent / "data" / "my_history.json"
+ITAD_URL = "https://api.isthereanydeal.com"
+ITAD_STEAM_ID = 61  # номер магазина Steam на IsThereAnyDeal
+HISTORY_DAYS = 3 * 365
+
+
+class HistorySource:
+    """Базовый класс источника истории."""
+
+    title = "источник"
+    # True: в истории есть каждое изменение цены, значит, нет записи — не было скидки.
+    # False: цену проверяли от случая к случаю, пропуск ни о чём не говорит.
+    is_complete = True
+
+    def load(self, game: Game) -> list[PriceRecord]:
+        """Возвращает записи о ценах от старых к новым."""
+        raise NotImplementedError
+
+
+class ItadHistory(HistorySource):
+    """История цен Steam из официального API сайта IsThereAnyDeal."""
+
+    title = "IsThereAnyDeal"
+
+    def __init__(self, api_key: str, country: str) -> None:
+        self.api_key = api_key
+        self.country = country.upper()
+
+    def load(self, game: Game) -> list[PriceRecord]:
+        """Находит игру на IsThereAnyDeal и загружает историю за три года."""
+        try:
+            found = get_json(f"{ITAD_URL}/games/lookup/v1",
+                             {"key": self.api_key, "appid": game.appid})
+            if not found.get("found"):
+                return []
+            game_id = found["game"]["id"]
+            records = self._load_country(game_id, self.country)
+            if not records and self.country != "US":
+                # Нет истории для страны: берём США. Валюта другая, но процент
+                # скидки обычно одинаковый во всех странах, а прогнозу нужен он.
+                records = self._load_country(game_id, "US")
+            return records
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise LoadError("IsThereAnyDeal прислал данные в незнакомом формате.") from None
+
+    def _load_country(self, game_id: str, country: str) -> list[PriceRecord]:
+        since = (date.today() - timedelta(days=HISTORY_DAYS)).isoformat()
+        rows = get_json(f"{ITAD_URL}/games/history/v2",
+                        {"key": self.api_key, "id": game_id, "country": country,
+                         "shops": ITAD_STEAM_ID, "since": f"{since}T00:00:00Z"})
+        return parse_itad(rows)
+
+
+def parse_itad(rows: list[dict]) -> list[PriceRecord]:
+    """Разбирает ответ IsThereAnyDeal и сортирует записи по дате."""
+    records = []
+    for row in rows:
+        deal = row.get("deal")
+        if not deal:  # в этот момент игра не продавалась
+            continue
+        moment = datetime.fromisoformat(row["timestamp"])
+        records.append((moment, PriceRecord(moment.date(), deal["price"]["amount"],
+                                            deal["cut"], deal["price"]["currency"])))
+    records.sort(key=lambda pair: pair[0])
+    return [record for _, record in records]
+
+
+class LocalHistory(HistorySource):
+    """История, которую программа накопила сама: по записи при каждой проверке."""
+
+    title = "собственные наблюдения"
+    is_complete = False
+
+    def __init__(self, path: Path = LOCAL_FILE) -> None:
+        self.path = path
+
+    def _read(self) -> dict:
+        if not self.path.exists():
+            return {}
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise LoadError(f"Файл {self.path.name} повреждён: {error}")
+
+    def load(self, game: Game) -> list[PriceRecord]:
+        """Читает сохранённые записи этой игры в текущей валюте."""
+        try:
+            records = [PriceRecord.from_dict(row)
+                       for row in self._read().get(str(game.appid), [])]
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise LoadError(f"Файл {self.path.name} повреждён: {error}")
+        return [record for record in records if record.currency == game.currency]
+
+    def save(self, game: Game, today: date) -> None:
+        """Запоминает сегодняшнюю цену. Повторная проверка за день заменяет запись."""
+        data = self._read()
+        rows = [row for row in data.get(str(game.appid), [])
+                if row["day"] != today.isoformat() or row["currency"] != game.currency]
+        rows.append(PriceRecord(today, game.price, game.discount, game.currency).to_dict())
+        data[str(game.appid)] = rows
+        try:
+            self.path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                                 encoding="utf-8")
+        except OSError as error:
+            raise LoadError(f"Не удалось сохранить {self.path.name}: {error}")

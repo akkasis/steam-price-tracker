@@ -1,0 +1,174 @@
+"""Главная логика: скидки на прошлых распродажах, прогноз и совет."""
+
+from datetime import date, timedelta
+from statistics import median
+
+from tracker.calendar import SaleCalendar
+from tracker.history import HistorySource
+from tracker.models import Game, PriceRecord, Sale
+
+SALES_IN_YEAR = 4
+MIN_SALES = 2  # по одной распродаже прогноз не строим
+# Если запись о скидке старше, считаем, что её окончание просто не попало в историю.
+MAX_DISCOUNT_AGE = timedelta(days=30)
+
+
+class SaleResult:
+    """Что было с ценой игры на одной распродаже."""
+
+    def __init__(self, sale: Sale, record: PriceRecord | None) -> None:
+        self.sale = sale
+        self.record = record  # самая выгодная запись или None, если скидки не было
+
+    @property
+    def discount(self) -> int:
+        """Скидка в процентах, 0 — игра в распродаже не участвовала."""
+        return self.record.discount if self.record else 0
+
+
+class Forecast:
+    """Прогноз цены на одну будущую распродажу."""
+
+    def __init__(self, sale: Sale, days_left: int, discount: int, low: int, high: int,
+                 price: float, saving: float, confidence: str, reason: str) -> None:
+        self.sale = sale
+        self.days_left = days_left
+        self.discount = discount      # ожидаемая скидка, %
+        self.low = low                # худшая и лучшая скидка за последний год
+        self.high = high
+        self.price = price            # ожидаемая цена
+        self.saving = saving          # выгода по сравнению с ценой сейчас
+        self.confidence = confidence
+        self.reason = reason
+
+
+def sale_results(history: list[PriceRecord], sales: list[Sale],
+                 is_complete: bool = True) -> list[SaleResult]:
+    """Находит лучшую скидку игры на каждой распродаже.
+
+    Распродажи раньше первой записи пропускаются: про них ничего не известно.
+    Если история неполная, пропускаются и те, во время которых цену не проверяли.
+    """
+    results = []
+    for sale in sales:
+        known = [record for record in history if record.day <= sale.end]
+        if not known:
+            continue
+        inside = [record for record in known if record.day >= sale.start]
+        if not inside and not is_complete:
+            continue
+        before = [record for record in known if record.day < sale.start]
+        # Скидка могла начаться чуть раньше распродажи и продолжиться на ней.
+        if before and sale.start - before[-1].day <= MAX_DISCOUNT_AGE:
+            inside.append(before[-1])
+        discounted = [record for record in inside if record.discount > 0]
+        best = max(discounted, key=lambda record: record.discount, default=None)
+        results.append(SaleResult(sale, best))
+    return results
+
+
+def make_forecast(game: Game, sale: Sale, results: list[SaleResult],
+                  today: date) -> Forecast | None:
+    """Прогнозирует скидку на распродаже sale. Если истории мало, возвращает None.
+
+    Правило: берём скидку с последней такой же распродажи (зимняя — по зимней).
+    Если её не было, берём медиану скидок за последние четыре распродажи.
+    """
+    if len(results) < MIN_SALES or game.is_free:
+        return None
+    last_year = [result.discount for result in results[-SALES_IN_YEAR:]]
+    same = [result for result in results if result.sale.season == sale.season]
+
+    if same and same[-1].discount > 0:
+        discount = same[-1].discount
+        reason = f"на распродаже «{same[-1].sale.title}» была скидка {discount}%"
+    else:
+        discount = round(median(last_year))
+        reason = f"медиана по последним распродажам ({len(last_year)}) — {discount}%"
+
+    price = round(game.regular * (100 - discount) / 100, 2)
+    return Forecast(sale, (sale.start - today).days, discount,
+                    min(last_year), max(last_year), price,
+                    round(game.price - price, 2),
+                    rate_confidence(discount, last_year), reason)
+
+
+def rate_confidence(discount: int, last_year: list[int]) -> str:
+    """Оценивает надёжность: насколько прогноз похож на скидки за последний год."""
+    if len(last_year) < 3:
+        return "низкая"
+    spread = max(abs(value - discount) for value in last_year)
+    if spread <= 10:
+        return "высокая"
+    return "средняя" if spread <= 25 else "низкая"
+
+
+class Report:
+    """Полный ответ программы по одной игре."""
+
+    def __init__(self, game: Game, history: list[PriceRecord], source: HistorySource | None,
+                 calendar: SaleCalendar, today: date, max_wait: int) -> None:
+        self.game = game
+        self.history = history
+        self.source = source.title if source else "текущая проверка"
+        self.today = today
+        self.max_wait = max_wait
+        self.current_sale = calendar.current(today)
+        is_complete = source is not None and source.is_complete
+        self.results = sale_results(history, calendar.started(today), is_complete)
+        self.next_sale = next(calendar.upcoming(today))
+        forecasts = [make_forecast(game, sale, self.results, today)
+                     for sale in calendar.upcoming(today)]
+        self.forecasts = [forecast for forecast in forecasts if forecast]
+
+    @property
+    def lowest(self) -> PriceRecord | None:
+        """Запись с самой большой скидкой за всю известную историю."""
+        discounted = [record for record in self.history if record.discount > 0]
+        return max(discounted, key=lambda record: record.discount, default=None)
+
+    @property
+    def best_wait(self) -> Forecast | None:
+        """Самый выгодный прогноз среди распродаж, которых пользователь готов ждать."""
+        suitable = [forecast for forecast in self.forecasts
+                    if forecast.days_left <= self.max_wait and forecast.saving > 0]
+        return max(suitable, key=lambda forecast: forecast.saving, default=None)
+
+    def advice(self) -> str:
+        """Совет одной фразой: покупать сейчас или ждать."""
+        if self.game.is_free:
+            return "Игра бесплатная, ждать нечего."
+        if not self.forecasts:
+            now = f"Сейчас скидка {self.game.discount}%. " if self.game.discount else ""
+            return (f"{now}История цен пока слишком короткая, поэтому прогноза нет. "
+                    f"Ближайшая распродажа — «{self.next_sale.title}», "
+                    f"через {(self.next_sale.start - self.today).days} дн.")
+        best = self.best_wait
+        if best:
+            return (f"Лучше подождать {best.days_left} дн. до распродажи «{best.sale.title}»: "
+                    f"ожидаемая скидка {best.discount}%, потому что {best.reason}. "
+                    f"Экономия около {money(best.saving, self.game.currency)}.")
+        later = [forecast for forecast in self.forecasts if forecast.saving > 0]
+        if later:
+            return (f"В ближайшие {self.max_wait} дн. выгоднее вряд ли станет. Следующий шанс — "
+                    f"«{later[0].sale.title}» через {later[0].days_left} дн., "
+                    f"экономия около {money(later[0].saving, self.game.currency)}.")
+        if self.game.discount > 0:
+            return "Берите сейчас: по прогнозу на следующих распродажах дешевле не будет."
+        return "Ждать нет смысла: на прошлых распродажах игра обычно не дешевела."
+
+
+def build_report(game: Game, history: list[PriceRecord], source: HistorySource | None,
+                 calendar: SaleCalendar, today: date, max_wait: int = 90) -> Report:
+    """Добавляет к истории сегодняшнюю цену и собирает отчёт."""
+    records = list(history)
+    if not game.is_free:
+        records.append(PriceRecord(today, game.price, game.discount, game.currency))
+    return Report(game, records, source, calendar, today, max_wait)
+
+
+def money(amount: float, currency: str) -> str:
+    """Форматирует сумму: 1 234 ₽ или 12.49 USD."""
+    if currency == "RUB":
+        return f"{amount:,.0f} ₽".replace(",", " ")
+    return f"{amount:,.2f} {currency}".replace(",", " ")
