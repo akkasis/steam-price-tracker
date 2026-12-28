@@ -6,9 +6,10 @@ from pathlib import Path
 
 import streamlit as st
 
-from tracker.chart import price_line
+from tracker.chart import SEASONS, price_line
 from tracker.errors import TrackerError
 from tracker.forecast import Report, money
+from tracker.history import LocalHistory
 from tracker.service import check_game, demo_report
 from tracker.settings import load_key, save_key
 from tracker.steam import SteamStore
@@ -71,6 +72,27 @@ def show_report(report: Report) -> None:
         show_details(report)
 
 
+def ask_past_sales(report: Report) -> None:
+    """Форма для скидок прошлых распродаж: прогноз без ключа IsThereAnyDeal."""
+    known = {result.sale: result.discount for result in report.results}
+    with st.expander("Ввести прошлые скидки", expanded=not report.forecasts):
+        st.markdown("Посмотрите историю цен игры на "
+                    f"[SteamDB](https://steamdb.info/app/{report.game.appid}/) и впишите, "
+                    "какой была скидка в процентах. Если скидки не было, впишите 0. "
+                    "Если не знаете, оставьте поле пустым.")
+        with st.form(f"past-{report.game.appid}", border=False):
+            values = []
+            for column, sale in zip(st.columns(len(report.past_sales)), report.past_sales):
+                values.append(column.number_input(
+                    f"{SEASONS[sale.season]} {sale.start.year}", 0, 100, known.get(sale),
+                    placeholder="%", help=f"{sale.start:%d.%m.%Y} – {sale.end:%d.%m.%Y}"))
+            if st.form_submit_button("Сохранить и посчитать"):
+                entered = [(sale, value) for sale, value in zip(report.past_sales, values)
+                           if value is not None]
+                LocalHistory().save_past(report.game, entered)
+                st.rerun()
+
+
 def ask_key() -> str:
     """Поле для ключа истории цен. Сохраняет ключ, только если отмечена галочка."""
     saved = load_key()
@@ -78,7 +100,7 @@ def ask_key() -> str:
         st.session_state.api_key = os.environ.get("ITAD_API_KEY") or saved
         st.session_state.remember = bool(saved)
     api_key = st.text_input("Ключ IsThereAnyDeal", key="api_key", type="password",
-                            help="Нужен для истории цен. Бесплатно выдаётся на isthereanydeal.com").strip()
+                            help="Необязательно. С ключом прошлые скидки загружаются сами.").strip()
     remember = st.checkbox("Запомнить ключ на этом компьютере", key="remember")
     wanted = api_key if remember else ""
     if wanted != saved:
@@ -120,7 +142,7 @@ def main() -> None:
             for warning in warnings:
                 st.warning(warning)
             if not api_key and not report.game.is_free:
-                st.caption("Чтобы увидеть прошлые цены и прогноз, добавьте ключ в настройках.")
+                ask_past_sales(report)
         except TrackerError as error:
             st.error(str(error))
 

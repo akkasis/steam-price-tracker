@@ -59,7 +59,7 @@ def sale_results(history: list[PriceRecord], sales: list[Sale],
             continue
         before = [record for record in known if record.day < sale.start]
         # Скидка могла начаться чуть раньше распродажи и продолжиться на ней.
-        if before and sale.start - before[-1].day <= MAX_DISCOUNT_AGE:
+        if is_complete and before and sale.start - before[-1].day <= MAX_DISCOUNT_AGE:
             inside.append(before[-1])
         discounted = [record for record in inside if record.discount > 0]
         best = max(discounted, key=lambda record: record.discount, default=None)
@@ -116,6 +116,9 @@ class Report:
         self.current_sale = calendar.current(today)
         is_complete = source is not None and source.is_complete
         self.results = sale_results(history, calendar.started(today), is_complete)
+        # Последние завершённые распродажи: их скидки можно ввести вручную.
+        self.past_sales = [sale for sale in calendar.started(today)
+                           if sale is not self.current_sale][-SALES_IN_YEAR:]
         self.next_sale = next(calendar.upcoming(today))
         forecasts = [make_forecast(game, sale, self.results, today)
                      for sale in calendar.upcoming(today)]

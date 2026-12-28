@@ -176,6 +176,24 @@ def test_local_history() -> None:
         assert raises(LoadError, local.load, make_game())
 
 
+def test_past_sales() -> None:
+    """Скидки, введённые вручную, дают прогноз без ключа."""
+    calendar, today = SaleCalendar.from_file(), date(2026, 12, 28)
+    empty = build_report(make_game(), [], None, calendar, today)
+    assert [sale.title for sale in empty.past_sales] == [
+        "Зимняя 2025", "Весенняя 2026", "Летняя 2026", "Осенняя 2026"]
+    assert not empty.forecasts
+    with tempfile.TemporaryDirectory() as folder:
+        local = LocalHistory(Path(folder) / "history.json")
+        local.save(make_game(), today)
+        local.save_past(make_game(), list(zip(empty.past_sales, [60, 0, 70, 70])))
+        report = build_report(make_game(), local.load(make_game()), local, calendar, today)
+        assert [result.discount for result in report.results] == [60, 0, 70, 70, 0]
+        assert report.forecasts[1].discount == 70  # лето по лету
+        local.save_past(make_game(), [(empty.past_sales[0], 65)])  # исправление
+        assert local.load(make_game())[0].discount == 65
+
+
 def test_saved_key() -> None:
     """Ключ сохраняется, удаляется, а повреждённый файл не ломает программу."""
     with tempfile.TemporaryDirectory() as folder:

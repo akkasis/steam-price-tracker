@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from tracker.errors import LoadError
-from tracker.models import Game, PriceRecord
+from tracker.models import Game, PriceRecord, Sale
 from tracker.settings import USER_DIR
 from tracker.steam import get_json
 
@@ -81,9 +81,9 @@ def parse_itad(rows: list[dict]) -> list[PriceRecord]:
 
 
 class LocalHistory(HistorySource):
-    """История, которую программа накопила сама: по записи при каждой проверке."""
+    """Собственная история: проверки цены и скидки, которые пользователь ввёл сам."""
 
-    title = "собственные наблюдения"
+    title = "собственные данные, цены введённых вручную распродаж примерные"
     is_complete = False
 
     def __init__(self, path: Path = LOCAL_FILE) -> None:
@@ -104,15 +104,29 @@ class LocalHistory(HistorySource):
                        for row in self._read().get(str(game.appid), [])]
         except (KeyError, TypeError, ValueError, AttributeError) as error:
             raise LoadError(f"Файл {self.path.name} повреждён: {error}")
-        return [record for record in records if record.currency == game.currency]
+        same_currency = [record for record in records if record.currency == game.currency]
+        return sorted(same_currency, key=lambda record: record.day)
 
     def save(self, game: Game, today: date) -> None:
         """Запоминает сегодняшнюю цену. Повторная проверка за день заменяет запись."""
+        self._write(game, [PriceRecord(today, game.price, game.discount, game.currency)])
+
+    def save_past(self, game: Game, discounts: list[tuple[Sale, int]]) -> None:
+        """Запоминает скидки прошлых распродаж, введённые пользователем.
+
+        Прошлую цену пользователь не вводит, поэтому считаем её от нынешней.
+        """
+        self._write(game, [
+            PriceRecord(sale.start, round(game.regular * (100 - discount) / 100, 2),
+                        discount, game.currency) for sale, discount in discounts])
+
+    def _write(self, game: Game, records: list[PriceRecord]) -> None:
+        """Добавляет записи в файл и заменяет те, что были за те же дни."""
         data = self._read()
+        days = [record.day.isoformat() for record in records]
         rows = [row for row in data.get(str(game.appid), [])
-                if row["day"] != today.isoformat() or row["currency"] != game.currency]
-        rows.append(PriceRecord(today, game.price, game.discount, game.currency).to_dict())
-        data[str(game.appid)] = rows
+                if row["day"] not in days or row["currency"] != game.currency]
+        data[str(game.appid)] = rows + [record.to_dict() for record in records]
         try:
             self.path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                                  encoding="utf-8")

@@ -98,7 +98,7 @@ def main() -> int:
         for warning in warnings:
             print(f"Предупреждение: {warning}")
         if not api_key:
-            print("Подсказка: задайте ITAD_API_KEY, чтобы видеть историю цен (см. README).")
+            print("Подсказка: прошлые скидки можно ввести в окне программы, см. README.")
     except TrackerError as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 1
