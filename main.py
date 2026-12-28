@@ -97,7 +97,7 @@ def main() -> int:
         print_report(report)
         for warning in warnings:
             print(f"Предупреждение: {warning}")
-        if not api_key:
+        if not report.forecasts and not report.game.is_free:
             print("Подсказка: прошлые скидки можно ввести в окне программы, см. README.")
     except TrackerError as error:
         print(f"Ошибка: {error}", file=sys.stderr)

@@ -42,8 +42,10 @@ def show_details(report: Report) -> None:
         st.markdown(price_line(report), unsafe_allow_html=True)  # st.html вырезает SVG
     if report.forecasts:
         nearest = report.best_wait or report.forecasts[0]
+        known = f"{nearest.high}%" if nearest.low == nearest.high else (
+            f"от {nearest.low} до {nearest.high}%")
         st.caption(f"Надёжность прогноза {nearest.confidence}: "
-                   f"за последний год скидки были от {nearest.low} до {nearest.high}%.")
+                   f"на последних распродажах скидка была {known}.")
     if report.current_sale:
         st.caption(f"Сейчас идёт распродажа «{report.current_sale.title}», "
                    f"до {report.current_sale.end:%d.%m.%Y}.")
@@ -75,11 +77,10 @@ def show_report(report: Report) -> None:
 def ask_past_sales(report: Report) -> None:
     """Форма для скидок прошлых распродаж: прогноз без ключа IsThereAnyDeal."""
     known = {result.sale: result.discount for result in report.results}
-    with st.expander("Ввести прошлые скидки", expanded=not report.forecasts):
-        st.markdown("Посмотрите историю цен игры на "
-                    f"[SteamDB](https://steamdb.info/app/{report.game.appid}/) и впишите, "
-                    "какой была скидка в процентах. Если скидки не было, впишите 0. "
-                    "Если не знаете, оставьте поле пустым.")
+    with st.expander("Дополнить прошлые скидки", expanded=not report.forecasts):
+        st.markdown("Необязательно, но с ними прогноз надёжнее. Впишите скидку в процентах, "
+                    "0 — если её не было. Историю цен показывает "
+                    f"[SteamDB](https://steamdb.info/app/{report.game.appid}/).")
         with st.form(f"past-{report.game.appid}", border=False):
             values = []
             for column, sale in zip(st.columns(len(report.past_sales)), report.past_sales):

@@ -11,7 +11,7 @@ from tracker.calendar import SaleCalendar
 from tracker.errors import InputError, LoadError, NotFoundError
 from tracker.forecast import (build_report, days_text, make_forecast, money,
                               rate_confidence, sale_results)
-from tracker.history import HistorySource, LocalHistory, parse_itad
+from tracker.history import ArchiveHistory, HistorySource, LocalHistory, parse_itad
 from tracker.models import Game, PriceRecord, Sale
 from tracker.service import demo_report, load_history
 from tracker.settings import load_key, save_key
@@ -127,7 +127,7 @@ def test_sale_results() -> None:
     assert sale_results([], sales) == []
     # Редкие собственные проверки: летом цену не смотрели, поэтому лето неизвестно.
     rare = [record("2025-06-01", 0), record("2025-12-20", 60)]
-    assert len(sale_results(rare, sales, is_complete=False)) == 1
+    assert len(sale_results(rare, sales, complete_until=date(2025, 6, 10))) == 1
 
 
 def test_forecast_rules() -> None:
@@ -142,12 +142,17 @@ def test_forecast_rules() -> None:
     next_autumn = Sale("autumn", date(2027, 9, 30), date(2027, 10, 7))
     assert make_forecast(make_game(), next_autumn, results, today).discount == 45
     assert make_forecast(make_game(), next_winter, results[:1], today) is None
+    # Один раз из двух скидки не было: ждём обычные 35%, а не среднее 18%.
+    half = sale_results([record("2025-06-01", 0), record("2025-12-18", 35)], [summer, winter])
+    guess = make_forecast(make_game(), next_autumn, half, today)
+    assert (guess.discount, guess.confidence) == (35, "низкая")
     # Сейчас дешевле, чем ожидается: экономия отрицательная, ждать не советуем.
     assert make_forecast(make_game(250, 75), next_winter, results, today).saving < 0
     assert rate_confidence(50, [50, 50, 45, 50]) == "высокая"
     assert rate_confidence(50, [30, 50, 50]) == "средняя"
     assert rate_confidence(50, [0, 50, 50]) == "низкая"
     assert rate_confidence(50, [50]) == "низкая"
+    assert rate_confidence(50, [50, 50]) == "средняя"  # двух распродаж мало для высокой
 
 
 def test_itad() -> None:
@@ -192,6 +197,25 @@ def test_past_sales() -> None:
         assert report.forecasts[1].discount == 70  # лето по лету
         local.save_past(make_game(), [(empty.past_sales[0], 65)])  # исправление
         assert local.load(make_game())[0].discount == 65
+
+
+def test_archive() -> None:
+    """Архив даёт прогноз без ключа, а его устаревание не считается отсутствием скидки."""
+    calendar, today = SaleCalendar.from_file(), date(2026, 12, 28)
+    game = parse_game(1145360, HADES)
+    with tempfile.TemporaryDirectory() as folder:
+        archive = ArchiveHistory(LocalHistory(Path(folder) / "history.json"))
+        history = archive.load(game)
+        report = build_report(game, history, archive, calendar, today)
+        assert [(item.sale.title, item.discount) for item in report.results] == [
+            ("Осенняя 2026", 75), ("Зимняя 2026", 75)]
+        assert report.forecasts[0].price == 220 and report.headline() == "Берите сейчас"
+        # В мае 2028 архив уже старый: распродажи после его конца неизвестны.
+        late = build_report(game, history, archive, calendar, date(2028, 5, 1))
+        assert [item.sale.title for item in late.results] == ["Осенняя 2026", "Зимняя 2026"]
+        assert archive.load(make_game()) == []  # игры с номером 1 в архиве нет
+        broken = ArchiveHistory(archive.local, Path(folder) / "нет.gz")
+        assert raises(LoadError, broken.load, game)
 
 
 def test_saved_key() -> None:

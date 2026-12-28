@@ -4,6 +4,7 @@
 откуда пришла история: с сайта или из файла.
 """
 
+import gzip
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ from tracker.settings import USER_DIR
 from tracker.steam import get_json
 
 LOCAL_FILE = USER_DIR / "my_history.json"
+ARCHIVE_FILE = Path(__file__).parent.parent / "data" / "archive.json.gz"
 ITAD_URL = "https://api.isthereanydeal.com"
 ITAD_STEAM_ID = 61  # номер магазина Steam на IsThereAnyDeal
 HISTORY_DAYS = 3 * 365
@@ -23,9 +25,9 @@ class HistorySource:
     """Базовый класс источника истории."""
 
     title = "источник"
-    # True: в истории есть каждое изменение цены, значит, нет записи — не было скидки.
-    # False: цену проверяли от случая к случаю, пропуск ни о чём не говорит.
-    is_complete = True
+    # До этого дня в истории есть каждое изменение: нет записи — не было скидки.
+    # После него цену проверяли от случая к случаю, и пропуск ни о чём не говорит.
+    complete_until = date.max
 
     def load(self, game: Game) -> list[PriceRecord]:
         """Возвращает записи о ценах от старых к новым."""
@@ -83,8 +85,8 @@ def parse_itad(rows: list[dict]) -> list[PriceRecord]:
 class LocalHistory(HistorySource):
     """Собственная история: проверки цены и скидки, которые пользователь ввёл сам."""
 
-    title = "собственные данные, цены введённых вручную распродаж примерные"
-    is_complete = False
+    title = "собственные данные, прошлые цены посчитаны от сегодняшней"
+    complete_until = date.min
 
     def __init__(self, path: Path = LOCAL_FILE) -> None:
         self.path = path
@@ -132,3 +134,36 @@ class LocalHistory(HistorySource):
                                  encoding="utf-8")
         except OSError as error:
             raise LoadError(f"Не удалось сохранить {self.path.name}: {error}")
+
+
+class ArchiveHistory(HistorySource):
+    """Скидки из открытого архива steamcozy-prices, дополненные своими данными.
+
+    Архив лежит в data/archive.json.gz, поэтому ни ключ, ни интернет не нужны.
+    Его обновляет tools/update_archive.py.
+    """
+
+    title = "открытый архив steamcozy-prices, прошлые цены посчитаны от сегодняшней"
+
+    def __init__(self, local: LocalHistory, path: Path = ARCHIVE_FILE) -> None:
+        self.local = local
+        self.path = path
+
+    def load(self, game: Game) -> list[PriceRecord]:
+        """Возвращает скидки из архива вместе со своими записями.
+
+        В архиве цены в долларах, но процент скидки почти всегда одинаков
+        во всех странах. Поэтому берём процент и считаем цену от обычной.
+        """
+        try:
+            archive = json.loads(gzip.decompress(self.path.read_bytes()))
+            changes = archive["games"].get(str(game.appid), [])
+            records = [PriceRecord(date.fromisoformat(day),
+                                   round(game.regular * (100 - discount) / 100, 2),
+                                   discount, game.currency) for day, discount in changes]
+            self.complete_until = date.fromisoformat(archive["until"])
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
+            raise LoadError("Не удалось прочитать архив скидок.") from None
+        if not records:  # игры нет в архиве: дальше сработает LocalHistory
+            return []
+        return sorted(records + self.local.load(game), key=lambda record: record.day)

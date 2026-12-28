@@ -43,11 +43,12 @@ class Forecast:
 
 
 def sale_results(history: list[PriceRecord], sales: list[Sale],
-                 is_complete: bool = True) -> list[SaleResult]:
+                 complete_until: date = date.max) -> list[SaleResult]:
     """Находит лучшую скидку игры на каждой распродаже.
 
     Распродажи раньше первой записи пропускаются: про них ничего не известно.
-    Если история неполная, пропускаются и те, во время которых цену не проверяли.
+    После дня complete_until история неполная: там пропускаются и распродажи,
+    во время которых цену не проверяли.
     """
     results = []
     for sale in sales:
@@ -55,6 +56,7 @@ def sale_results(history: list[PriceRecord], sales: list[Sale],
         if not known:
             continue
         inside = [record for record in known if record.day >= sale.start]
+        is_complete = sale.start <= complete_until
         if not inside and not is_complete:
             continue
         before = [record for record in known if record.day < sale.start]
@@ -73,6 +75,7 @@ def make_forecast(game: Game, sale: Sale, results: list[SaleResult],
 
     Правило: берём скидку с последней такой же распродажи (зимняя — по зимней).
     Если её не было, берём медиану скидок за последние четыре распродажи.
+    Если игра пропустила больше половины распродаж, скидки не ждём.
     """
     if len(results) < MIN_SALES or game.is_free:
         return None
@@ -83,8 +86,11 @@ def make_forecast(game: Game, sale: Sale, results: list[SaleResult],
         discount = same[-1].discount
         reason = f"такой она была на распродаже «{same[-1].sale.title}»"
     else:
-        discount = round(median(last_year))
-        reason = f"это медиана скидок за последние распродажи, их было {len(last_year)}"
+        joined = [value for value in last_year if value > 0]
+        # Нули в медиану не берём: иначе из «не было» и 35% вышло бы 18%.
+        discount = round(median(joined)) if len(joined) * 2 >= len(last_year) else 0
+        reason = (f"это её обычная скидка, она была на {len(joined)} "
+                  f"из {len(last_year)} последних распродаж")
 
     price = round(game.regular * (100 - discount) / 100, 2)
     return Forecast(sale, (sale.start - today).days, discount,
@@ -95,11 +101,11 @@ def make_forecast(game: Game, sale: Sale, results: list[SaleResult],
 
 def rate_confidence(discount: int, last_year: list[int]) -> str:
     """Оценивает надёжность: насколько прогноз похож на скидки за последний год."""
-    if len(last_year) < 3:
+    if len(last_year) < MIN_SALES:
         return "низкая"
     spread = max(abs(value - discount) for value in last_year)
     if spread <= 10:
-        return "высокая"
+        return "высокая" if len(last_year) > MIN_SALES else "средняя"
     return "средняя" if spread <= 25 else "низкая"
 
 
@@ -114,8 +120,8 @@ class Report:
         self.today = today
         self.max_wait = max_wait
         self.current_sale = calendar.current(today)
-        is_complete = source is not None and source.is_complete
-        self.results = sale_results(history, calendar.started(today), is_complete)
+        complete_until = source.complete_until if source else date.min
+        self.results = sale_results(history, calendar.started(today), complete_until)
         # Последние завершённые распродажи: их скидки можно ввести вручную.
         self.past_sales = [sale for sale in calendar.started(today)
                            if sale is not self.current_sale][-SALES_IN_YEAR:]

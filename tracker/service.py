@@ -7,7 +7,7 @@ from pathlib import Path
 from tracker.calendar import SaleCalendar
 from tracker.errors import LoadError
 from tracker.forecast import Report, build_report
-from tracker.history import HistorySource, ItadHistory, LocalHistory
+from tracker.history import ArchiveHistory, HistorySource, ItadHistory, LocalHistory
 from tracker.models import Game, PriceRecord
 from tracker.steam import SteamStore
 
@@ -40,7 +40,7 @@ def check_game(appid: int, store: SteamStore, api_key: str = "",
     calendar = SaleCalendar.from_file()
     game = store.get_game(appid)
     local = LocalHistory()
-    sources: list[HistorySource] = [local]
+    sources: list[HistorySource] = [ArchiveHistory(local), local]
     if api_key:
         sources.insert(0, ItadHistory(api_key, store.country))
 
