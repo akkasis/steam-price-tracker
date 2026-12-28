@@ -10,9 +10,10 @@ from pathlib import Path
 
 from tracker.errors import LoadError
 from tracker.models import Game, PriceRecord
+from tracker.settings import USER_DIR
 from tracker.steam import get_json
 
-LOCAL_FILE = Path(__file__).parent.parent / "data" / "my_history.json"
+LOCAL_FILE = USER_DIR / "my_history.json"
 ITAD_URL = "https://api.isthereanydeal.com"
 ITAD_STEAM_ID = 61  # номер магазина Steam на IsThereAnyDeal
 HISTORY_DAYS = 3 * 365

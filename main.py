@@ -11,8 +11,9 @@ import os
 import sys
 
 from tracker.errors import InputError, TrackerError
-from tracker.forecast import Report, money
+from tracker.forecast import Report, days_text, money
 from tracker.service import check_game, demo_report
+from tracker.settings import load_key
 from tracker.steam import SteamStore
 
 
@@ -34,7 +35,7 @@ def print_report(report: Report) -> None:
     game = report.game
     print(f"\n{game.name}  (на {report.today:%d.%m.%Y})")
     if game.is_free:
-        print(f"\nСовет: {report.advice()}")
+        print(f"\nСовет: {report.headline()}. {report.advice()}")
         return
 
     price = f"Сейчас: {money(game.price, game.currency)}"
@@ -46,7 +47,7 @@ def print_report(report: Report) -> None:
               f"до {report.current_sale.end:%d.%m.%Y}")
 
     if report.results:
-        print(f"\nПрошлые распродажи (источник: {report.source}):")
+        print(f"\nСкидки на распродажах (источник: {report.source}):")
         for result in report.results:
             if result.record:
                 paid = money(result.record.price, result.record.currency)
@@ -62,11 +63,11 @@ def print_report(report: Report) -> None:
         print("\nПрогноз:")
         for item in report.forecasts:
             mark = " (дата примерная)" if item.sale.is_estimate else ""
-            print(f"  {item.sale.title:<16} через {item.days_left} дн., "
+            print(f"  {item.sale.title:<16} через {days_text(item.days_left)}, "
                   f"с {item.sale.start:%d.%m.%Y}{mark}")
             print(f"      скидка около {item.discount}% (за год было {item.low}–{item.high}%), "
                   f"цена около {money(item.price, game.currency)}, надёжность: {item.confidence}")
-    print(f"\nСовет: {report.advice()}")
+    print(f"\nСовет: {report.headline()}. {report.advice()}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -91,7 +92,7 @@ def main() -> int:
         store = SteamStore(args.country)
         text = args.game or input("Какую игру ищем? ")
         appid = choose_game(store.search(text))
-        api_key = os.environ.get("ITAD_API_KEY", "")
+        api_key = os.environ.get("ITAD_API_KEY") or load_key()
         report, warnings = check_game(appid, store, api_key, args.wait)
         print_report(report)
         for warning in warnings:

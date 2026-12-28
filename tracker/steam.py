@@ -63,6 +63,8 @@ class SteamStore:
                  if item.get("type") == "app"]
         if not found:
             raise NotFoundError(f"По запросу «{text}» ничего не найдено.")
+        # Точное совпадение ставим первым, остальной порядок Steam сохраняем.
+        found.sort(key=lambda pair: pair[1].casefold() != text.casefold())
         return found
 
     def get_game(self, appid: int) -> Game:
@@ -78,11 +80,12 @@ def parse_game(appid: int, data: dict) -> Game:
     if not entry.get("success"):
         raise NotFoundError("Steam не показывает эту игру в выбранной стране.")
     info = entry["data"]
+    image = info.get("header_image", "")
     if info.get("is_free"):
-        return Game(appid, info["name"], "", 0, 0, 0)
+        return Game(appid, info["name"], "", 0, 0, 0, image)
     price = info.get("price_overview")
     if not price:
         raise NotFoundError(f"У игры «{info['name']}» нет цены: она ещё не вышла "
                             "или не продаётся в выбранной стране.")
     return Game(appid, info["name"], price["currency"], price["initial"] / 100,
-                price["final"] / 100, price["discount_percent"])
+                price["final"] / 100, price["discount_percent"], image)

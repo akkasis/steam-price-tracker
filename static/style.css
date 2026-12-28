@@ -1,0 +1,36 @@
+/* Цвета: мох #1D2421, поверхность #28312D, линия #3B4741,
+   текст #E8ECE4, приглушённый #9DAAA1, мёд #E6C583 — только для выгоды. */
+
+.stMainBlockContainer { max-width: 860px; padding-top: 4.5rem; }
+.stTextInput input { font-size: 1.1rem; }
+
+.answer { display: flex; gap: 2rem; align-items: flex-start; justify-content: space-between;
+          margin-top: 2.5rem; }
+.answer .game { color: #9DAAA1; margin: 0 0 0.35rem; font-size: 1.05rem; }
+.answer h1 { font-size: clamp(2.2rem, 7vw, 3.9rem); font-weight: 500; line-height: 1.04;
+             letter-spacing: -0.03em; margin: 0; padding: 0; text-wrap: balance; }
+.answer img { width: 190px; border-radius: 10px; flex: none; }
+
+.prices { font-size: 1.3rem; margin: 1.4rem 0 0; }
+.prices s { color: #9DAAA1; margin-left: 0.4rem; }
+.prices b { color: #E6C583; font-weight: 500; }
+.why { color: #B9C4BB; max-width: 62ch; line-height: 1.55; margin: 0.6rem 0 0; }
+
+.chart { overflow-x: auto; margin: 2.2rem 0 0.6rem; }
+.chart svg { display: block; width: 100%; min-width: 620px; }
+.chart .line { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+.chart .line.past { stroke: #E8ECE4; }
+.chart .line.future { stroke: #77857B; stroke-dasharray: 1 7; }
+.chart .line.best { stroke: #E6C583; }
+.chart circle { fill: #E8ECE4; stroke: #1D2421; stroke-width: 3; }
+.chart text { text-anchor: middle; fill: #9DAAA1; font-size: 13px; }
+.chart .value { fill: #E8ECE4; font-size: 16px; font-weight: 500; }
+.chart .value.future { fill: #9DAAA1; }
+.chart .best { fill: #E6C583; }
+.chart .line.best { fill: none; }
+.chart .now { fill: #E8ECE4; }
+
+@media (max-width: 640px) {
+  .stMainBlockContainer { padding-top: 2.5rem; }
+  .answer { flex-direction: column-reverse; gap: 1.2rem; margin-top: 1.5rem; }
+}

@@ -1,0 +1,142 @@
+# Собирает установщики и публикует релиз.
+# Запускается при отправке тега вида v1.0.0 или вручную (тогда без релиза).
+name: Установщики
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: Windows }
+          - { os: macos-latest, name: macOS-Apple-Silicon }
+          - { os: macos-15-intel, name: macOS-Intel }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Версия
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION=0.0.0; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir release
+
+      - name: Зависимости
+        run: python -m pip install -r installer/requirements.txt
+
+      - name: Проверки
+        run: python tests.py
+
+      - name: Проверка на настоящем Steam
+        continue-on-error: true
+        run: python main.py "https://store.steampowered.com/app/1145360/" --country us
+
+      - name: Сборка приложения
+        run: python installer/build.py
+
+      - name: Проверка собранного приложения (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process dist\SteamPriceTracker\SteamPriceTracker.exe --check -Wait -PassThru
+          Get-Content "$HOME\.steam-price-tracker\app.log" -Tail 30
+          exit $app.ExitCode
+
+      - name: Проверка собранного приложения (macOS)
+        if: runner.os == 'macOS'
+        run: dist/SteamPriceTracker.app/Contents/MacOS/SteamPriceTracker --check
+
+      - name: Установщик Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVersion=$env:VERSION" installer\windows.iss
+          exit $LASTEXITCODE
+
+      - name: Установка и запуск окна (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release\*.exe
+          Start-Process $setup.FullName "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Steam Price Tracker\SteamPriceTracker.exe"
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 40
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          $image.Save("$pwd\window.png")
+          if ($app.HasExited) { throw "Программа закрылась сама" }
+          Stop-Process -Id $app.Id
+
+      - name: Образ диска macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir image
+          cp -R dist/SteamPriceTracker.app "image/Steam Price Tracker.app"
+          ln -s /Applications image/Applications
+          hdiutil create -volname "Steam Price Tracker" -srcfolder image -ov -format UDZO \
+            "release/SteamPriceTracker-$VERSION-${{ matrix.name }}.dmg"
+
+      - name: Запуск окна (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          open "image/Steam Price Tracker.app"
+          sleep 40
+          screencapture -x window.png || true
+          pgrep -f "Steam Price Tracker.app" > /dev/null
+          pkill -f "Steam Price Tracker.app"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-${{ matrix.name }}
+          path: window.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.name }}
+          path: release/*
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: release
+          merge-multiple: true
+      - name: Публикация
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "Steam Price Tracker ${GITHUB_REF_NAME#v}" \
+            --notes-file installer/release_notes.md --verify-tag

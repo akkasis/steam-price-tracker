@@ -9,10 +9,12 @@ import requests
 from tracker import steam
 from tracker.calendar import SaleCalendar
 from tracker.errors import InputError, LoadError, NotFoundError
-from tracker.forecast import build_report, make_forecast, money, rate_confidence, sale_results
+from tracker.forecast import (build_report, days_text, make_forecast, money,
+                              rate_confidence, sale_results)
 from tracker.history import HistorySource, LocalHistory, parse_itad
 from tracker.models import Game, PriceRecord, Sale
 from tracker.service import demo_report, load_history
+from tracker.settings import load_key, save_key
 from tracker.steam import SteamStore, extract_appid, get_json, parse_game
 
 # Сокращённый настоящий ответ Steam по игре Hades от 28.12.2026.
@@ -74,8 +76,10 @@ def test_normal() -> None:
     assert best.sale.season == "winter"
     assert (best.days_left, best.discount, best.price, best.saving) == (20, 50, 600, 600)
     assert best.confidence == "высокая"
-    assert "Лучше подождать 20 дн." in report.advice()
+    assert "скидка 50%" in report.advice() and "600 ₽" in report.advice()
+    assert report.headline() == "Подождите 20 дней"
     assert demo_report(max_wait=10).best_wait is None
+    assert demo_report(max_wait=10).headline() == "Скидка через 20 дней"
 
 
 def test_steam_answers() -> None:
@@ -85,7 +89,7 @@ def test_steam_answers() -> None:
     free = parse_game(5, {"5": {"success": True, "data": {"name": "F2P", "is_free": True}}})
     assert free.is_free
     calendar = SaleCalendar.from_file()
-    assert "бесплатная" in build_report(free, [], None, calendar, date(2026, 12, 28)).advice()
+    assert "бесплатная" in build_report(free, [], None, calendar, date(2026, 12, 28)).headline()
     assert raises(NotFoundError, parse_game, 5, {"5": {"success": False}})
     assert raises(NotFoundError, parse_game, 5, None)
     assert raises(NotFoundError, parse_game, 5,
@@ -172,6 +176,19 @@ def test_local_history() -> None:
         assert raises(LoadError, local.load, make_game())
 
 
+def test_saved_key() -> None:
+    """Ключ сохраняется, удаляется, а повреждённый файл не ломает программу."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "settings.json"
+        assert load_key(path) == ""
+        save_key("abc", path)
+        assert load_key(path) == "abc"
+        save_key("", path)
+        assert load_key(path) == "" and not path.exists()
+        path.write_text("[]", encoding="utf-8")
+        assert load_key(path) == ""
+
+
 def test_sources_order() -> None:
     """Если первый источник сломан, используется следующий."""
     good = FakeSource([record("2025-12-18", 50)])
@@ -181,7 +198,7 @@ def test_sources_order() -> None:
 
 
 def test_errors() -> None:
-    """Ошибочный ввод и сбои сети."""
+    """Ошибочный ввод, сбои сети и порядок результатов поиска."""
     store = SteamStore("ru")
     assert raises(InputError, store.search, "   ")
     assert raises(InputError, SteamStore, "russia")
@@ -197,6 +214,11 @@ def test_errors() -> None:
         steam.requests.get = lambda *args, **kwargs: FakeResponse(200, {"total": 0, "items": []})
         assert raises(NotFoundError, store.search, "такой игры нет")
 
+        items = [{"type": "app", "id": 1, "name": "Hades II"},
+                 {"type": "app", "id": 2, "name": "Hades"}]
+        steam.requests.get = lambda *args, **kwargs: FakeResponse(200, {"items": items})
+        assert store.search("hades")[0] == (2, "Hades")  # точное совпадение первое
+
         def broken(*args, **kwargs):
             raise requests.ConnectionError(f"https://example.com/a?key={secret}")
         steam.requests.get = broken
@@ -209,7 +231,9 @@ def test_errors() -> None:
 
 
 def test_money() -> None:
-    """Формат сумм."""
+    """Формат сумм и склонение дней."""
+    assert [days_text(number) for number in (1, 2, 5, 11, 12, 21, 80)] == [
+        "1 день", "2 дня", "5 дней", "11 дней", "12 дней", "21 день", "80 дней"]
     assert money(1234, "RUB") == "1 234 ₽"
     assert money(12.5, "USD") == "12.50 USD"
 

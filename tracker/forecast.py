@@ -81,10 +81,10 @@ def make_forecast(game: Game, sale: Sale, results: list[SaleResult],
 
     if same and same[-1].discount > 0:
         discount = same[-1].discount
-        reason = f"на распродаже «{same[-1].sale.title}» была скидка {discount}%"
+        reason = f"такой она была на распродаже «{same[-1].sale.title}»"
     else:
         discount = round(median(last_year))
-        reason = f"медиана по последним распродажам ({len(last_year)}) — {discount}%"
+        reason = f"это медиана скидок за последние распродажи, их было {len(last_year)}"
 
     price = round(game.regular * (100 - discount) / 100, 2)
     return Forecast(sale, (sale.start - today).days, discount,
@@ -134,28 +134,41 @@ class Report:
                     if forecast.days_left <= self.max_wait and forecast.saving > 0]
         return max(suitable, key=lambda forecast: forecast.saving, default=None)
 
-    def advice(self) -> str:
-        """Совет одной фразой: покупать сейчас или ждать."""
+    def headline(self) -> str:
+        """Самый короткий ответ: два-три слова для заголовка."""
         if self.game.is_free:
-            return "Игра бесплатная, ждать нечего."
+            return "Игра бесплатная"
+        if self.best_wait:
+            return f"Подождите {days_text(self.best_wait.days_left)}"
         if not self.forecasts:
-            now = f"Сейчас скидка {self.game.discount}%. " if self.game.discount else ""
-            return (f"{now}История цен пока слишком короткая, поэтому прогноза нет. "
-                    f"Ближайшая распродажа — «{self.next_sale.title}», "
-                    f"через {(self.next_sale.start - self.today).days} дн.")
-        best = self.best_wait
-        if best:
-            return (f"Лучше подождать {best.days_left} дн. до распродажи «{best.sale.title}»: "
-                    f"ожидаемая скидка {best.discount}%, потому что {best.reason}. "
-                    f"Экономия около {money(best.saving, self.game.currency)}.")
+            return f"Сейчас скидка {self.game.discount}%" if self.game.discount else "Прогноза пока нет"
+        if self.game.discount > 0:
+            return "Берите сейчас"
         later = [forecast for forecast in self.forecasts if forecast.saving > 0]
         if later:
-            return (f"В ближайшие {self.max_wait} дн. выгоднее вряд ли станет. Следующий шанс — "
-                    f"«{later[0].sale.title}» через {later[0].days_left} дн., "
-                    f"экономия около {money(later[0].saving, self.game.currency)}.")
+            return f"Скидка через {days_text(later[0].days_left)}"
+        return "Ждать нет смысла"
+
+    def advice(self) -> str:
+        """Объяснение к заголовку: почему стоит ждать или покупать."""
+        if self.game.is_free:
+            return "Ждать распродажу не нужно."
+        if not self.forecasts:
+            return ("История цен пока слишком короткая, поэтому прогноза нет. "
+                    f"Ближайшая распродажа — «{self.next_sale.title}», "
+                    f"через {days_text((self.next_sale.start - self.today).days)}.")
+        best = self.best_wait
+        if best:
+            return (f"На распродаже «{best.sale.title}» ожидается скидка {best.discount}%: "
+                    f"{best.reason}. Экономия около {money(best.saving, self.game.currency)}.")
+        later = [forecast for forecast in self.forecasts if forecast.saving > 0]
+        if later:
+            return (f"За срок ожидания ({days_text(self.max_wait)}) дешевле вряд ли станет. "
+                    f"На распродаже «{later[0].sale.title}» через {days_text(later[0].days_left)} "
+                    f"можно сэкономить около {money(later[0].saving, self.game.currency)}.")
         if self.game.discount > 0:
-            return "Берите сейчас: по прогнозу на следующих распродажах дешевле не будет."
-        return "Ждать нет смысла: на прошлых распродажах игра обычно не дешевела."
+            return "По прогнозу на следующих распродажах дешевле не будет."
+        return "На прошлых распродажах игра обычно не дешевела."
 
 
 def build_report(game: Game, history: list[PriceRecord], source: HistorySource | None,
@@ -165,6 +178,17 @@ def build_report(game: Game, history: list[PriceRecord], source: HistorySource |
     if not game.is_free:
         records.append(PriceRecord(today, game.price, game.discount, game.currency))
     return Report(game, records, source, calendar, today, max_wait)
+
+
+def days_text(number: int) -> str:
+    """Склоняет слово «день»: 1 день, 22 дня, 80 дней."""
+    if number % 10 == 1 and number % 100 != 11:
+        word = "день"
+    elif number % 10 in (2, 3, 4) and number % 100 not in (12, 13, 14):
+        word = "дня"
+    else:
+        word = "дней"
+    return f"{number} {word}"
 
 
 def money(amount: float, currency: str) -> str:

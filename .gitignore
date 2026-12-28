@@ -11,3 +11,9 @@ __pycache__/
 
 # личные наблюдения за ценами
 data/my_history.json
+data/settings.json
+
+# сборка установщиков
+build/
+dist/
+*.spec

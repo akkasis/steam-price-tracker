@@ -14,13 +14,14 @@ class Game:
     """Игра и её текущая цена в Steam."""
 
     def __init__(self, appid: int, name: str, currency: str,
-                 regular: float, price: float, discount: int) -> None:
+                 regular: float, price: float, discount: int, image: str = "") -> None:
         self.appid = appid
         self.name = name
         self.currency = currency
         self.regular = regular    # цена без скидки
         self.price = price        # цена сейчас
         self.discount = discount  # скидка сейчас, %
+        self.image = image        # адрес обложки
 
     @property
     def is_free(self) -> bool:
