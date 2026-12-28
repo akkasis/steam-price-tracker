@@ -88,7 +88,10 @@ jobs:
           [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
           $image.Save("$pwd\window.png")
           if ($app.HasExited) { throw "Программа закрылась сама" }
+          python installer\check_window.py window.png
+          $code = $LASTEXITCODE
           Stop-Process -Id $app.Id
+          exit $code
 
       - name: Образ диска macOS
         if: runner.os == 'macOS'
@@ -104,8 +107,9 @@ jobs:
         run: |
           open "image/Steam Price Tracker.app"
           sleep 40
-          screencapture -x window.png || true
+          screencapture -x window.png
           pgrep -f "Steam Price Tracker.app" > /dev/null
+          python installer/check_window.py window.png
           pkill -f "Steam Price Tracker.app"
 
       - uses: actions/upload-artifact@v4
