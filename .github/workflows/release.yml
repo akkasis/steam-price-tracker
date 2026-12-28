@@ -132,5 +132,6 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "Steam Price Tracker $VERSION" \
-            --notes-file installer/release_notes.md || gh release view "$GITHUB_REF_NAME" > /dev/null
+            --notes-file installer/release_notes.md \
+            || gh release edit "$GITHUB_REF_NAME" --notes-file installer/release_notes.md
           gh release upload "$GITHUB_REF_NAME" release/* --clobber
